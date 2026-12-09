@@ -23,6 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import { useFirestore, useUser } from '@/firebase';
 import { doc, getDoc, setDoc, addDoc, serverTimestamp, collection } from 'firebase/firestore';
+import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { useToast } from '@/hooks/use-toast';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -33,10 +34,46 @@ const blogPostSchema = z.object({
     slug: z.string().min(3, "Slug must be a URL-friendly string.").regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug can only contain lowercase letters, numbers, and hyphens."),
     excerpt: z.string().optional(),
     content: z.string().default(''),
-    imageUrl: z.string().url("Please enter a valid URL.").optional().or(z.literal('')),
+    imageUrl: z
+        .string()
+        .refine(
+            (val) => !val || val.startsWith('http://') || val.startsWith('https://') || val.startsWith('/') || val.startsWith('data:image/'),
+            "Please upload an image or enter a valid image URL."
+        )
+        .optional()
+        .or(z.literal('')),
     published: z.boolean().default(false),
     category: z.string().min(2, "Please select a category."),
 });
+
+// Compresses an uploaded image in-browser so it is fast to load and safe for Firestore fallback
+function compressImageToDataUrl(file: File, maxWidth = 1000, quality = 0.78): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.onload = () => {
+            const img = new window.Image();
+            img.onerror = () => reject(new Error('Invalid image file.'));
+            img.onload = () => {
+                const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+                const width = Math.round(img.width * scale);
+                const height = Math.round(img.height * scale);
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    resolve(String(reader.result));
+                    return;
+                }
+                ctx.drawImage(img, 0, 0, width, height);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+    });
+}
 
 type BlogPostFormValues = z.infer<typeof blogPostSchema>;
 
@@ -92,47 +129,71 @@ function EditBlogPostContent() {
 
     const handleImageUpload = async (index: number, file: File | undefined) => {
         if (!file) return;
-        if (!imgbbKey) {
+        if (!file.type.startsWith('image/')) {
             toast({
                 variant: 'destructive',
-                title: 'Missing ImgBB API Key',
-                description: 'Please paste your ImgBB API key in the input field above the block manager to enable image uploads.'
+                title: 'Invalid File',
+                description: 'Please select a valid image file (PNG, JPG, WebP, etc.).',
             });
             return;
         }
 
         setUploadingIndex(index);
         try {
-            const formData = new FormData();
-            formData.append('image', file);
-            
-            const response = await fetch(`https://api.imgbb.com/1/upload?key=${imgbbKey}`, {
-                method: 'POST',
-                body: formData
-            });
+            let uploadedUrl = '';
 
-            if (!response.ok) {
-                throw new Error('Upload failed');
+            // 1. If ImgBB API key is configured, try ImgBB first
+            if (imgbbKey.trim()) {
+                try {
+                    const formData = new FormData();
+                    formData.append('image', file);
+                    const response = await fetch(`https://api.imgbb.com/1/upload?key=${imgbbKey.trim()}`, {
+                        method: 'POST',
+                        body: formData,
+                    });
+                    if (response.ok) {
+                        const data = await response.json();
+                        if (data?.data?.url) uploadedUrl = data.data.url;
+                    }
+                } catch {
+                    // Fall through to Firebase Storage / compressed upload
+                }
             }
 
-            const data = await response.json();
-            const imageUrl = data.data.url;
-            
+            // 2. Try Firebase Storage directly (no API key needed)
+            if (!uploadedUrl) {
+                try {
+                    const storage = getStorage();
+                    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+                    const fileRef = storageRef(storage, `blog-images/${Date.now()}-${safeName}`);
+                    await uploadBytes(fileRef, file, { contentType: file.type });
+                    uploadedUrl = await getDownloadURL(fileRef);
+                } catch (storageErr) {
+                    console.warn('Firebase Storage upload unavailable, using compressed inline image:', storageErr);
+                }
+            }
+
+            // 3. Zero-config fallback: compress image cleanly so it always works
+            if (!uploadedUrl) {
+                uploadedUrl = await compressImageToDataUrl(file, 1000, 0.78);
+            }
+
             if (index === -1) {
-                form.setValue('imageUrl', imageUrl);
+                form.setValue('imageUrl', uploadedUrl, { shouldValidate: true, shouldDirty: true });
             } else {
-                updateBlockValue(index, 'imageUrl', imageUrl);
+                updateBlockValue(index, 'imageUrl', uploadedUrl);
             }
+
             toast({
                 variant: 'success',
-                title: 'Upload Successful',
-                description: 'Image uploaded successfully to ImgBB.'
+                title: 'Image Uploaded',
+                description: 'Your photo is ready and will display on the blog post.',
             });
         } catch (err: any) {
             toast({
                 variant: 'destructive',
                 title: 'Upload Failed',
-                description: 'Could not upload image. Please verify your ImgBB API key.'
+                description: err?.message || 'Could not process this image. Please try another photo.',
             });
         } finally {
             setUploadingIndex(null);
@@ -356,24 +417,9 @@ function EditBlogPostContent() {
                             </FormItem>
                         )}/>
 
-                        {/* ImgBB Configuration Input */}
-                        <div className="bg-slate-50 border border-dashed border-slate-200 rounded-xl p-4 space-y-2">
-                            <div className="flex items-center justify-between">
-                                <FormLabel className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                                    Configure ImgBB Image Uploads
-                                </FormLabel>
-                                <span className="text-[10px] text-zinc-400 bg-zinc-100 px-2 py-0.5 rounded font-mono">localStorage</span>
-                            </div>
-                            <p className="text-xs text-slate-600">
-                                Paste your ImgBB API key to enable direct file uploads. The key is saved locally in your browser.
-                            </p>
-                            <Input
-                                type="password"
-                                value={imgbbKey}
-                                onChange={handleImgbbKeyChange}
-                                placeholder="Paste your ImgBB API Key here"
-                                className="bg-white border-dashed focus:ring-primary focus:border-primary"
-                            />
+                        {/* Direct Image Upload Notice */}
+                        <div className="bg-emerald-50/70 border border-dashed border-emerald-200 rounded-xl p-3.5 text-xs text-emerald-900">
+                            <strong>Direct Photo Uploads Enabled:</strong> You can upload cover photos and article images directly from your device — no API key needed.
                         </div>
 
                         {/* Block-Based Editor UI */}
@@ -443,6 +489,11 @@ function EditBlogPostContent() {
                                                         {uploadingIndex === index && <Loader2 className="animate-spin h-4 w-4 text-primary shrink-0" />}
                                                     </div>
                                                 </div>
+                                                {block.imageUrl && (
+                                                    <div className="relative w-full max-w-md overflow-hidden rounded-xl border bg-slate-50">
+                                                        <img src={block.imageUrl} alt={block.imageCaption || 'Preview'} className="w-full max-h-56 object-cover" />
+                                                    </div>
+                                                )}
                                                 <Input
                                                     type="text"
                                                     value={block.imageCaption || ''}
@@ -494,6 +545,11 @@ function EditBlogPostContent() {
                                         />
                                         {uploadingIndex === -1 && <Loader2 className="animate-spin h-4 w-4 text-primary" />}
                                     </div>
+                                    {field.value && (
+                                        <div className="relative mt-2 w-full max-w-md overflow-hidden rounded-xl border bg-slate-50">
+                                            <img src={field.value} alt="Cover preview" className="w-full max-h-60 object-cover" />
+                                        </div>
+                                    )}
                                 </div>
                                 <FormMessage />
                             </FormItem>

@@ -248,14 +248,24 @@ export default function BlogLandingPage() {
                       href={`/blog/${post.slug || post.id}`}
                       className={`group relative flex ${viewMode === 'grid' ? 'flex-col' : 'flex-col md:flex-row'} rounded-[2rem] border border-dashed border-slate-200 bg-white shadow-sm hover:shadow-lg hover:border-slate-300 transition-all duration-500 overflow-hidden`}
                     >
-                      <div className={`${viewMode === 'grid' ? 'aspect-[16/10]' : 'aspect-video md:w-80'} overflow-hidden bg-gradient-to-br from-blue-50 to-white border-b border-slate-100`}>
-                        {/* Gradient replaces the image for a cleaner, more focused look */}
+                      <div className={`${viewMode === 'grid' ? 'aspect-[16/10]' : 'aspect-video md:w-80'} overflow-hidden bg-gradient-to-br from-blue-50 to-slate-100 border-b border-slate-100 relative`}>
+                        {post.imageUrl ? (
+                          <img
+                            src={post.imageUrl}
+                            alt={post.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-slate-300">
+                            <Newspaper className="h-12 w-12" />
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-col flex-1 p-8">
                         <div className="flex items-center gap-3 mb-4">
                           <Badge variant="secondary" className="bg-slate-100 text-slate-900 border-none px-3 py-0.5 rounded-lg text-xs font-bold uppercase tracking-tighter">
-                            Category
+                            {post.category || 'Academic News'}
                           </Badge>
                           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400">
                             <Clock className="h-3 w-3" />

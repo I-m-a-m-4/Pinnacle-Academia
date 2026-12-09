@@ -228,6 +228,17 @@ export default function BlogPostClient() {
                 </div>
               </header>
 
+              {/* Featured Cover Image */}
+              {post.imageUrl && (
+                <div className="mb-10 overflow-hidden rounded-3xl border border-slate-100 shadow-sm bg-slate-50">
+                  <img
+                    src={post.imageUrl}
+                    alt={post.title}
+                    className="w-full max-h-[480px] object-cover"
+                  />
+                </div>
+              )}
+
               {/* Main Content Area */}
               <div className="prose prose-slate max-w-none 
                 prose-headings:font-bold prose-headings:tracking-tight prose-headings:text-slate-900
@@ -241,6 +252,12 @@ export default function BlogPostClient() {
               ">
                 <ReactMarkdown 
                   remarkPlugins={[remarkGfm]}
+                  urlTransform={(url) => {
+                    if (url.startsWith('data:image/') || url.startsWith('https://') || url.startsWith('http://') || url.startsWith('/')) {
+                      return url;
+                    }
+                    return '';
+                  }}
                   components={{
                     h1: ({node, ...props}) => null, // Strip H1 from markdown to prevent duplicates
                     h2: ({node, children, ...props}) => {
