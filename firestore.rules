@@ -78,6 +78,19 @@ service cloud.firestore {
       allow write: if isSuperAdmin();
     }
 
+    match /blogComments/{commentId} {
+      allow read: if true;
+      allow create: if request.resource.data.authorName is string &&
+                       request.resource.data.authorName.size() >= 2 &&
+                       request.resource.data.content is string &&
+                       request.resource.data.content.size() >= 2 &&
+                       request.resource.data.content.size() <= 2000;
+      allow update: if isSuperAdmin() ||
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes']);
+      allow delete: if isSuperAdmin() ||
+                       (isUserAuthenticated() && resource.data.get('userId', '') == request.auth.uid);
+    }
+
     match /job_applications/{appId} {
       allow create: if true;
       allow read, write: if isSuperAdmin();

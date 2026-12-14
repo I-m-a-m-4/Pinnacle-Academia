@@ -52,11 +52,11 @@ import {
   ArrowRight
 } from 'lucide-react';
 import Link from 'next/link';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { useToast } from '@/hooks/use-toast';
 import { ThemeProvider } from '@/components/theme-provider';
 import { allBlogPosts, StaticBlogPost } from '@/lib/blog-data';
+import BlogContentRenderer from '@/components/blog/blog-content-renderer';
+import BlogComments from '@/components/blog/blog-comments';
 
 export default function BlogPostClient() {
   const params = useParams();
@@ -70,11 +70,18 @@ export default function BlogPostClient() {
   const [activeSection, setActiveSection] = React.useState<string>('');
 
   const headings = React.useMemo(() => {
+    const blocks = (post as any)?.blocks;
+    if (Array.isArray(blocks) && blocks.length > 0) {
+      const fromBlocks = blocks
+        .filter((b: any) => b.type === 'heading' && b.headingText?.trim())
+        .map((b: any) => b.headingText.trim());
+      if (fromBlocks.length > 0) return fromBlocks;
+    }
     if (!post?.content) return [];
     const h2s = post.content.match(/^## (.*$)/gm);
     if (!h2s) return [];
     return h2s.map(h => h.replace('## ', '').trim());
-  }, [post?.content]);
+  }, [post]);
 
   React.useEffect(() => {
     const observer = new IntersectionObserver(
@@ -240,34 +247,8 @@ export default function BlogPostClient() {
               )}
 
               {/* Main Content Area */}
-              <div className="prose prose-slate max-w-none 
-                prose-headings:font-bold prose-headings:tracking-tight prose-headings:text-slate-900
-                prose-p:text-slate-600 prose-p:text-lg prose-p:leading-relaxed prose-p:mb-8
-                prose-strong:text-slate-900 prose-strong:font-bold
-                prose-a:text-orange-600 prose-a:no-underline hover:prose-a:underline prose-a:transition-all
-                prose-blockquote:border-l-2 prose-blockquote:border-slate-200 prose-blockquote:pl-6 prose-blockquote:italic prose-blockquote:text-slate-500
-                prose-img:rounded-3xl prose-img:shadow-sm
-                prose-hr:border-slate-100 prose-hr:my-16
-                prose-table:border-collapse prose-th:text-left prose-th:font-bold prose-th:text-slate-900 prose-th:pb-4 prose-td:py-4 prose-td:border-t prose-td:border-slate-100
-              ">
-                <ReactMarkdown 
-                  remarkPlugins={[remarkGfm]}
-                  urlTransform={(url) => {
-                    if (url.startsWith('data:image/') || url.startsWith('https://') || url.startsWith('http://') || url.startsWith('/')) {
-                      return url;
-                    }
-                    return '';
-                  }}
-                  components={{
-                    h1: ({node, ...props}) => null, // Strip H1 from markdown to prevent duplicates
-                    h2: ({node, children, ...props}) => {
-                      const id = String(children).toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, '-');
-                      return <h2 id={id} {...props}>{children}</h2>
-                    }
-                  }}
-                >
-                  {post.content}
-                </ReactMarkdown>
+              <div>
+                <BlogContentRenderer blocks={(post as any).blocks} content={post.content} />
 
                 {/* Optional Table Data Rendering */}
                 {(post as any).tableData && (
@@ -340,6 +321,9 @@ export default function BlogPostClient() {
                   </Accordion>
                 </div>
               </div>
+
+              {/* Reader Comments & Discussion */}
+              <BlogComments postSlug={post.slug || post.id} postTitle={post.title} />
 
               {/* Next Steps CTA */}
               <div className="mt-24 rounded-[2.5rem] bg-slate-100 text-slate-900 p-8 md:p-16 relative overflow-hidden group border border-dashed border-slate-200">
