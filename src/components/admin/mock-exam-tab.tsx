@@ -18,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { MockExamSubmission } from '@/types';
+import { mockExamShareUrl } from '@/lib/mock-exam';
 
 export default function MockExamTab() {
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
@@ -562,9 +563,9 @@ function ManageMockExamEvent({ eventId, onBack }: { eventId: string, onBack: () 
                         Share this direct link with your students for this specific exam event. It is hidden from the main site.
                       </p>
                       <div className="flex gap-2">
-                        <Input readOnly value={`https://pinnacleacademia.com/mock-exam/${exam.id}`} className="bg-muted" />
+                        <Input readOnly value={mockExamShareUrl(exam.id, academy?.id)} className="bg-muted" />
                         <Button variant="secondary" onClick={() => {
-                          navigator.clipboard.writeText(`https://pinnacleacademia.com/mock-exam/${exam.id}`);
+                          navigator.clipboard.writeText(mockExamShareUrl(exam.id, academy?.id));
                           toast({ title: 'Copied!' });
                         }}>Copy</Button>
                       </div>

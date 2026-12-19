@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { onSnapshot } from 'firebase/firestore';
 import { db } from '@/firebase';
 import { useAcademy } from '@/context/academy-context';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,8 @@ import { Card, CardHeader, CardTitle, CardContent, CardDescription } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2, AlertCircle, Clock } from 'lucide-react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { mockExamPath, resolveMockExamRef } from '@/lib/mock-exam';
 import { MockExamEvent } from '@/types';
 import { toast } from '@/hooks/use-toast';
 
@@ -17,8 +18,11 @@ export default function MockExamLandingPage() {
   const { academy } = useAcademy();
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const eventId = params.eventId as string;
+  const academyHint = searchParams.get('a') || academy?.id || null;
 
+  const [resolvedAcademyId, setResolvedAcademyId] = useState<string | null>(null);
   const [exam, setExam] = useState<MockExamEvent | null>(null);
   const [loading, setLoading] = useState(true);
   
@@ -28,20 +32,45 @@ export default function MockExamLandingPage() {
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!academy || !eventId) return;
+    if (!eventId) return;
 
-    const unsubscribe = onSnapshot(doc(db, 'academies', academy.id, 'mockExams', eventId), (snapshot) => {
-      if (snapshot.exists()) {
-        const data = { id: snapshot.id, ...snapshot.data() } as MockExamEvent;
-        setExam(data);
-      } else {
-        toast({ title: 'Error', description: 'Exam not found', variant: 'destructive' });
-      }
-      setLoading(false);
-    });
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
 
-    return () => unsubscribe();
-  }, [academy, eventId]);
+    resolveMockExamRef(db, eventId, academyHint)
+      .then((ref) => {
+        if (cancelled) return;
+        if (!ref) {
+          setLoading(false);
+          return;
+        }
+        setResolvedAcademyId(ref.parent.parent?.id || null);
+        unsubscribe = onSnapshot(
+          ref,
+          (snapshot) => {
+            if (snapshot.exists()) {
+              setExam({ id: snapshot.id, ...snapshot.data() } as MockExamEvent);
+            } else {
+              toast({ title: 'Error', description: 'Exam not found', variant: 'destructive' });
+            }
+            setLoading(false);
+          },
+          (err) => {
+            console.error('Failed to load mock exam:', err);
+            setLoading(false);
+          }
+        );
+      })
+      .catch((err) => {
+        console.error('Failed to resolve mock exam:', err);
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [eventId, academyHint]);
 
   useEffect(() => {
     if (!exam || exam.status !== 'pending') return;
@@ -88,7 +117,7 @@ export default function MockExamLandingPage() {
     // Save student details to sessionStorage for the /take page
     sessionStorage.setItem(`mock_exam_${eventId}_student`, JSON.stringify({ name: studentName, email: studentEmail }));
     sessionStorage.setItem(`mock_exam_${eventId}_subjects`, JSON.stringify(selectedSubjects));
-    router.push(`/mock-exam/${eventId}/take`);
+    router.push(mockExamPath(eventId, resolvedAcademyId, '/take'));
   };
 
   if (loading) {

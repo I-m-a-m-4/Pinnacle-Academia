@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { doc, getDoc, collection, addDoc, serverTimestamp, updateDoc, arrayUnion } from 'firebase/firestore';
+import { getDoc, collection, addDoc, serverTimestamp, updateDoc, arrayUnion, type DocumentReference } from 'firebase/firestore';
 import { db } from '@/firebase';
 import { useAcademy } from '@/context/academy-context';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,8 @@ import { Card } from '@/components/ui/card';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { Loader2, Clock, AlertTriangle } from 'lucide-react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { mockExamPath, resolveMockExamRef } from '@/lib/mock-exam';
 import { MockExamEvent } from '@/types';
 import { toast } from '@/hooks/use-toast';
 
@@ -17,7 +18,11 @@ export default function TakeMockExamPage() {
   const { academy } = useAcademy();
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const eventId = params.eventId as string;
+  const academyHint = searchParams.get('a') || academy?.id || null;
+  const landingPath = mockExamPath(eventId, academyHint);
+  const examRef = useRef<DocumentReference | null>(null);
 
   const [exam, setExam] = useState<MockExamEvent | null>(null);
   const [loading, setLoading] = useState(true);
@@ -33,37 +38,38 @@ export default function TakeMockExamPage() {
 
   // Load exam and student data
   useEffect(() => {
-    if (!academy || !eventId) return;
+    if (!eventId) return;
 
     const studentDataStr = sessionStorage.getItem(`mock_exam_${eventId}_student`);
     if (!studentDataStr) {
-      router.replace(`/mock-exam/${eventId}`);
+      router.replace(landingPath);
       return;
     }
     const studentData = JSON.parse(studentDataStr);
     setStudent(studentData);
 
     const fetchExam = async () => {
-      const docRef = doc(db, 'academies', academy.id, 'mockExams', eventId);
-      const snap = await getDoc(docRef);
-      if (snap.exists()) {
+      const docRef = await resolveMockExamRef(db, eventId, academyHint);
+      const snap = docRef ? await getDoc(docRef) : null;
+      if (docRef && snap?.exists()) {
+        examRef.current = docRef;
         const data = { id: snap.id, ...snap.data() } as MockExamEvent;
         
         if (data.status !== 'active') {
           toast({ title: 'Exam not active', description: 'This exam is not currently active.', variant: 'destructive' });
-          router.replace(`/mock-exam/${eventId}`);
+          router.replace(landingPath);
           return;
         }
 
         if (data.bannedEmails?.includes(studentData.email)) {
           toast({ title: 'Banned', description: 'You are banned from this exam.', variant: 'destructive' });
-          router.replace(`/mock-exam/${eventId}`);
+          router.replace(landingPath);
           return;
         }
 
         if (data.completedEmails?.includes(studentData.email)) {
           toast({ title: 'Already Completed', description: 'You have already submitted this exam and cannot retake it.', variant: 'destructive' });
-          router.replace(`/mock-exam/${eventId}`);
+          router.replace(landingPath);
           return;
         }
 
@@ -93,13 +99,13 @@ export default function TakeMockExamPage() {
         setTimeLeft(remaining);
 
       } else {
-        router.replace(`/mock-exam/${eventId}`);
+        router.replace(landingPath);
       }
       setLoading(false);
     };
 
     fetchExam();
-  }, [academy, eventId, router]);
+  }, [academyHint, eventId, router]);
 
   // Timer Countdown Effect
   useEffect(() => {
@@ -177,10 +183,15 @@ export default function TakeMockExamPage() {
   }, [loading, exam, submitting]);
 
   const enterFullscreen = () => {
-    document.documentElement.requestFullscreen().catch(e => {
+    // iPhone Safari has no Fullscreen API, so continue without it instead of throwing.
+    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+    const request = el.requestFullscreen || el.webkitRequestFullscreen;
+    try {
+      const result = request?.call(el) as Promise<void> | void;
+      if (result && typeof result.catch === 'function') result.catch((e) => console.log(e));
+    } catch (e) {
       console.log(e);
-      // Fallback if unsupported
-    });
+    }
     setIsFullscreen(true);
   };
 
@@ -190,7 +201,7 @@ export default function TakeMockExamPage() {
   };
 
   const submitExam = async () => {
-    if (!exam || !student || !academy) return;
+    if (!exam || !student || !examRef.current) return;
     setSubmitting(true);
     
     // Calculate Score
@@ -226,10 +237,10 @@ export default function TakeMockExamPage() {
 
     try {
       // Save to Firestore
-      const docRef = await addDoc(collection(db, 'academies', academy.id, 'mockExams', exam.id, 'submissions'), submissionData);
+      await addDoc(collection(examRef.current, 'submissions'), submissionData);
       
       // Record that they completed it
-      await updateDoc(doc(db, 'academies', academy.id, 'mockExams', exam.id), {
+      await updateDoc(examRef.current, {
         completedEmails: arrayUnion(student.email)
       });
       
@@ -242,7 +253,7 @@ export default function TakeMockExamPage() {
       // Cleanup start time so they can't resume
       sessionStorage.removeItem(`mock_exam_${eventId}_start`);
       
-      router.replace(`/mock-exam/${eventId}/result`);
+      router.replace(mockExamPath(eventId, examRef.current.parent.parent?.id, '/result'));
     } catch(e) {
       console.error(e);
       toast({ title: 'Submission Error', description: 'Failed to submit exam', variant: 'destructive'});
@@ -283,11 +294,11 @@ export default function TakeMockExamPage() {
   const activeSubject = exam.subjects?.find(s => s.id === activeSubjectId);
 
   return (
-    <div className="flex h-[calc(100vh-64px)] overflow-hidden select-none">
+    <div className="flex flex-col md:flex-row h-[calc(100dvh-64px)] overflow-hidden select-none">
       {/* Sidebar */}
-      <div className="w-64 bg-white dark:bg-gray-900 border-r flex flex-col shrink-0">
-        <div className="p-4 border-b flex flex-col items-center bg-gray-50 dark:bg-gray-800">
-          <Clock className="h-6 w-6 mb-2 text-primary" />
+      <div className="w-full md:w-64 max-h-[45dvh] md:max-h-none bg-white dark:bg-gray-900 border-b md:border-b-0 md:border-r flex flex-col shrink-0">
+        <div className="p-2 md:p-4 border-b flex flex-col items-center bg-gray-50 dark:bg-gray-800">
+          <Clock className="hidden md:block h-6 w-6 mb-2 text-primary" />
           <div className="text-2xl font-mono font-bold tabular-nums tracking-tighter">
             {formatTime(timeLeft)}
           </div>
@@ -340,7 +351,7 @@ export default function TakeMockExamPage() {
           ))}
         </div>
 
-        <div className="p-4 border-t bg-gray-50 dark:bg-gray-800">
+        <div className="p-2 md:p-4 border-t bg-gray-50 dark:bg-gray-800">
           <Button 
             className="w-full bg-red-600 hover:bg-red-700 text-white" 
             onClick={() => {
