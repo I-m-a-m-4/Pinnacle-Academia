@@ -91,6 +91,25 @@ service cloud.firestore {
                        (isUserAuthenticated() && resource.data.get('userId', '') == request.auth.uid);
     }
 
+    // Students open shared mock exam links without signing in.
+    match /{path=**}/mockExams/{examId} {
+      allow read: if true;
+    }
+
+    match /academies/{academyId}/mockExams/{examId} {
+      allow read: if true;
+      // Anonymous clients may only append their own email to completedEmails.
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completedEmails']) &&
+                       request.resource.data.completedEmails is list &&
+                       request.resource.data.completedEmails.hasAll(resource.data.get('completedEmails', [])) &&
+                       request.resource.data.completedEmails.size() <= resource.data.get('completedEmails', []).size() + 1;
+
+      match /submissions/{submissionId} {
+        allow create: if request.resource.data.studentName is string &&
+                         request.resource.data.studentEmail is string;
+      }
+    }
+
     match /job_applications/{appId} {
       allow create: if true;
       allow read, write: if isSuperAdmin();

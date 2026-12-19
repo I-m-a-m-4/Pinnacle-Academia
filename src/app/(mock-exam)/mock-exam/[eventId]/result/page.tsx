@@ -4,11 +4,12 @@ import { useState, useEffect } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { CheckCircle2, Trophy, ArrowRight, BarChart } from 'lucide-react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { mockExamPath, resolveMockExamRef } from '@/lib/mock-exam';
 import { MockExamSubmission } from '@/types';
 import Link from 'next/link';
 import Confetti from '@/components/shared/confetti';
-import { doc, getDoc } from 'firebase/firestore';
+import { getDoc } from 'firebase/firestore';
 import { db } from '@/firebase';
 import { useAcademy } from '@/context/academy-context';
 
@@ -16,26 +17,29 @@ export default function MockExamResultPage() {
   const { academy } = useAcademy();
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const eventId = params.eventId as string;
+  const academyHint = searchParams.get('a') || academy?.id || null;
 
   const [result, setResult] = useState<MockExamSubmission | null>(null);
   const [showResults, setShowResults] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!eventId || !academy) return;
+    if (!eventId) return;
 
     const fetchResult = async () => {
       const resultStr = sessionStorage.getItem(`mock_exam_${eventId}_result`);
       if (!resultStr) {
-        router.replace(`/mock-exam/${eventId}`);
+        router.replace(mockExamPath(eventId, academyHint));
         return;
       }
       setResult(JSON.parse(resultStr));
 
       try {
-        const examSnap = await getDoc(doc(db, 'academies', academy.id, 'mockExams', eventId));
-        if (examSnap.exists()) {
+        const examRef = await resolveMockExamRef(db, eventId, academyHint);
+        const examSnap = examRef ? await getDoc(examRef) : null;
+        if (examSnap?.exists()) {
           setShowResults(examSnap.data().showResults === true);
         }
       } catch(e) {
@@ -46,7 +50,7 @@ export default function MockExamResultPage() {
     };
 
     fetchResult();
-  }, [eventId, academy, router]);
+  }, [eventId, academyHint, router]);
 
 
   if (loading) return null;

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Loader2, Calendar, Clock, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { MockExamEvent } from '@/types';
+import { mockExamPath } from '@/lib/mock-exam';
 
 export default function LiveMockExamsPage() {
   const { academy } = useAcademy();
@@ -82,7 +83,7 @@ export default function LiveMockExamsPage() {
                   </span>
                 </div>
                 <Button asChild className="w-full">
-                  <Link href={`/mock-exam/${exam.id}`}>
+                  <Link href={mockExamPath(exam.id, academy?.id)}>
                     Join Exam <ArrowRight className="ml-2 h-4 w-4" />
                   </Link>
                 </Button>
