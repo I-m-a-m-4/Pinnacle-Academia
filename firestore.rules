@@ -98,7 +98,11 @@ service cloud.firestore {
 
     match /academies/{academyId}/mockExams/{examId} {
       allow read: if true;
-      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completedEmails']);
+      // Anonymous clients may only append their own email to completedEmails.
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completedEmails']) &&
+                       request.resource.data.completedEmails is list &&
+                       request.resource.data.completedEmails.hasAll(resource.data.get('completedEmails', [])) &&
+                       request.resource.data.completedEmails.size() <= resource.data.get('completedEmails', []).size() + 1;
 
       match /submissions/{submissionId} {
         allow create: if request.resource.data.studentName is string &&
