@@ -164,7 +164,8 @@ export default function TakeMockExamPage() {
 
     // 4. Fullscreen Tracking
     const handleFullscreenChange = () => {
-      if (!document.fullscreenElement) {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      if (!(document.fullscreenElement || doc.webkitFullscreenElement)) {
         setIsFullscreen(false);
         toast({ title: 'Warning', description: 'You have exited full-screen mode. Enter full-screen to continue your exam.', variant: 'destructive' });
       } else {
@@ -176,12 +177,14 @@ export default function TakeMockExamPage() {
     document.addEventListener('copy', handleCopy);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 
     return () => {
       document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('copy', handleCopy);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
     };
   }, [loading, exam, submitting]);
 
