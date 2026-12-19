@@ -30,6 +30,9 @@ export default function TakeMockExamPage() {
   
   const [activeSubjectId, setActiveSubjectId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  // Strike and timer handlers capture an old submitExam, so read answers from a ref.
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
   
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [submitting, setSubmitting] = useState(false);
@@ -205,6 +208,7 @@ export default function TakeMockExamPage() {
     setSubmitting(true);
     
     // Calculate Score
+    const answers = answersRef.current;
     let totalScore = 0;
     let totalQuestions = 0;
     const scorePerSubject: Record<string, {score: number, total: number}> = {};
