@@ -525,8 +525,10 @@ export interface MockExamEvent {
     status: 'pending' | 'active' | 'completed';
     showResults?: boolean;
     subjects: MockExamSubject[];
+    categories?: Record<string, string[]>;
     categoriesConfig?: Record<string, string[]>;
     bannedEmails: string[];
+    completedEmails?: string[];
     createdAt: any;
     createdBy: string;
 }

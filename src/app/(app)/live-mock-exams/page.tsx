@@ -1,9 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collectionGroup, onSnapshot } from 'firebase/firestore';
 import { db } from '@/firebase';
-import { useAcademy } from '@/context/academy-context';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Loader2, Calendar, Clock, ArrowRight } from 'lucide-react';
@@ -11,35 +10,36 @@ import Link from 'next/link';
 import { MockExamEvent } from '@/types';
 
 export default function LiveMockExamsPage() {
-  const { academy } = useAcademy();
   const [exams, setExams] = useState<MockExamEvent[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!academy) return;
+    // Query all published/scheduled mock exams across academies
+    const unsubscribe = onSnapshot(
+      collectionGroup(db, 'mockExams'),
+      (snapshot) => {
+        let examsData = snapshot.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        })) as MockExamEvent[];
+        
+        // Filter for pending or active
+        examsData = examsData.filter(exam => exam.status === 'pending' || exam.status === 'active' || !exam.status);
 
-    // Get all mock exams to avoid missing index errors, filter in memory
-    const q = query(collection(db, 'academies', academy.id, 'mockExams'));
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      let examsData = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      })) as MockExamEvent[];
-      
-      // Filter for pending or active
-      examsData = examsData.filter(exam => exam.status === 'pending' || exam.status === 'active' || !exam.status);
-
-      
-      // Sort by startTime descending in memory (Firestore requires composite index for where + orderBy)
-      examsData.sort((a, b) => b.startTime - a.startTime);
-      
-      setExams(examsData);
-      setLoading(false);
-    });
+        // Sort by startTime descending in memory
+        examsData.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
+        
+        setExams(examsData);
+        setLoading(false);
+      },
+      (err) => {
+        console.error('Error loading live mock exams:', err);
+        setLoading(false);
+      }
+    );
 
     return () => unsubscribe();
-  }, [academy]);
+  }, []);
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto p-4 md:p-8 mt-24">

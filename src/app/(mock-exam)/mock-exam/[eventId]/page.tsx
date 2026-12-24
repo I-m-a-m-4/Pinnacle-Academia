@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { onSnapshot } from 'firebase/firestore';
 import { db } from '@/firebase';
 import { useAcademy } from '@/context/academy-context';
+import { findMockExamById } from '@/lib/mock-exam-lookup';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -28,20 +29,56 @@ export default function MockExamLandingPage() {
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!academy || !eventId) return;
+    if (!eventId) return;
 
-    const unsubscribe = onSnapshot(doc(db, 'academies', academy.id, 'mockExams', eventId), (snapshot) => {
-      if (snapshot.exists()) {
-        const data = { id: snapshot.id, ...snapshot.data() } as MockExamEvent;
-        setExam(data);
-      } else {
-        toast({ title: 'Error', description: 'Exam not found', variant: 'destructive' });
+    let unsubscribe: (() => void) | null = null;
+    let cancelled = false;
+
+    const loadExam = async () => {
+      try {
+        const resolved = await findMockExamById(db, eventId, academy?.id);
+        if (cancelled) return;
+
+        if (!resolved) {
+          setExam(null);
+          setLoading(false);
+          toast({ title: 'Error', description: 'Exam not found', variant: 'destructive' });
+          return;
+        }
+
+        setExam(resolved.exam);
+        setLoading(false);
+
+        unsubscribe = onSnapshot(
+          resolved.examRef,
+          (snapshot) => {
+            if (snapshot.exists()) {
+              setExam({ id: snapshot.id, ...snapshot.data() } as MockExamEvent);
+            } else {
+              setExam(null);
+            }
+          },
+          (err) => {
+            console.error('Mock exam live listener error:', err);
+          }
+        );
+      } catch (err) {
+        console.error('Error loading mock exam:', err);
+        if (!cancelled) {
+          setExam(null);
+          setLoading(false);
+          toast({ title: 'Error', description: 'Could not load this mock exam.', variant: 'destructive' });
+        }
       }
-      setLoading(false);
-    });
+    };
 
-    return () => unsubscribe();
-  }, [academy, eventId]);
+    loadExam();
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [academy?.id, eventId]);
 
   useEffect(() => {
     if (!exam || exam.status !== 'pending') return;

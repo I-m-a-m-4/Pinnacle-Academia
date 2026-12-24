@@ -8,9 +8,9 @@ import { useParams, useRouter } from 'next/navigation';
 import { MockExamSubmission } from '@/types';
 import Link from 'next/link';
 import Confetti from '@/components/shared/confetti';
-import { doc, getDoc } from 'firebase/firestore';
 import { db } from '@/firebase';
 import { useAcademy } from '@/context/academy-context';
+import { findMockExamById } from '@/lib/mock-exam-lookup';
 
 export default function MockExamResultPage() {
   const { academy } = useAcademy();
@@ -23,7 +23,7 @@ export default function MockExamResultPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!eventId || !academy) return;
+    if (!eventId) return;
 
     const fetchResult = async () => {
       const resultStr = sessionStorage.getItem(`mock_exam_${eventId}_result`);
@@ -34,9 +34,9 @@ export default function MockExamResultPage() {
       setResult(JSON.parse(resultStr));
 
       try {
-        const examSnap = await getDoc(doc(db, 'academies', academy.id, 'mockExams', eventId));
-        if (examSnap.exists()) {
-          setShowResults(examSnap.data().showResults === true);
+        const resolved = await findMockExamById(db, eventId, academy?.id);
+        if (resolved) {
+          setShowResults(resolved.exam.showResults === true);
         }
       } catch(e) {
         console.error(e);
@@ -46,7 +46,7 @@ export default function MockExamResultPage() {
     };
 
     fetchResult();
-  }, [eventId, academy, router]);
+  }, [eventId, academy?.id, router]);
 
 
   if (loading) return null;
@@ -56,7 +56,7 @@ export default function MockExamResultPage() {
 
   return (
     <div className="flex flex-col items-center justify-center min-h-[calc(100vh-64px)] p-4 bg-muted/30 pb-20">
-      <Confetti trigger={true} />
+      <Confetti trigger={true} onComplete={() => {}} />
       
       <Card className="w-full max-w-2xl shadow-xl border-t-8 border-t-green-500">
         <CardHeader className="text-center pb-2">

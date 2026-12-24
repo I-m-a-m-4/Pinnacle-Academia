@@ -91,6 +91,26 @@ service cloud.firestore {
                        (isUserAuthenticated() && resource.data.get('userId', '') == request.auth.uid);
     }
 
+    // Live Mock Exam Contests (public/student link access across academies)
+    match /{path=**}/mockExams/{examId} {
+      allow read: if true;
+      allow update: if isSuperAdmin() ||
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completedEmails']);
+      allow create, delete: if isSuperAdmin();
+    }
+
+    match /academies/{academyId}/mockExams/{examId} {
+      allow read: if true;
+      allow update: if isSuperAdmin() ||
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completedEmails']);
+      allow create, delete: if isSuperAdmin();
+
+      match /submissions/{submissionId} {
+        allow create: if true;
+        allow read, update, delete: if isSuperAdmin();
+      }
+    }
+
     match /job_applications/{appId} {
       allow create: if true;
       allow read, write: if isSuperAdmin();

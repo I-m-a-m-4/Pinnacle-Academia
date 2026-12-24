@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { doc, getDoc, collection, addDoc, serverTimestamp, updateDoc, arrayUnion } from 'firebase/firestore';
+import { doc, collection, addDoc, serverTimestamp, updateDoc, arrayUnion } from 'firebase/firestore';
 import { db } from '@/firebase';
 import { useAcademy } from '@/context/academy-context';
+import { findMockExamById } from '@/lib/mock-exam-lookup';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -20,6 +21,7 @@ export default function TakeMockExamPage() {
   const eventId = params.eventId as string;
 
   const [exam, setExam] = useState<MockExamEvent | null>(null);
+  const [examAcademyId, setExamAcademyId] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [student, setStudent] = useState<{name: string, email: string} | null>(null);
   
@@ -33,7 +35,7 @@ export default function TakeMockExamPage() {
 
   // Load exam and student data
   useEffect(() => {
-    if (!academy || !eventId) return;
+    if (!eventId) return;
 
     const studentDataStr = sessionStorage.getItem(`mock_exam_${eventId}_student`);
     if (!studentDataStr) {
@@ -44,62 +46,67 @@ export default function TakeMockExamPage() {
     setStudent(studentData);
 
     const fetchExam = async () => {
-      const docRef = doc(db, 'academies', academy.id, 'mockExams', eventId);
-      const snap = await getDoc(docRef);
-      if (snap.exists()) {
-        const data = { id: snap.id, ...snap.data() } as MockExamEvent;
+      try {
+        const resolved = await findMockExamById(db, eventId, academy?.id);
+        if (resolved) {
+          const data = { ...resolved.exam } as MockExamEvent;
+          setExamAcademyId(resolved.academyId);
         
-        if (data.status !== 'active') {
-          toast({ title: 'Exam not active', description: 'This exam is not currently active.', variant: 'destructive' });
-          router.replace(`/mock-exam/${eventId}`);
-          return;
-        }
+          if (data.status !== 'active') {
+            toast({ title: 'Exam not active', description: 'This exam is not currently active.', variant: 'destructive' });
+            router.replace(`/mock-exam/${eventId}`);
+            return;
+          }
 
-        if (data.bannedEmails?.includes(studentData.email)) {
-          toast({ title: 'Banned', description: 'You are banned from this exam.', variant: 'destructive' });
-          router.replace(`/mock-exam/${eventId}`);
-          return;
-        }
+          if (data.bannedEmails?.includes(studentData.email)) {
+            toast({ title: 'Banned', description: 'You are banned from this exam.', variant: 'destructive' });
+            router.replace(`/mock-exam/${eventId}`);
+            return;
+          }
 
-        if (data.completedEmails?.includes(studentData.email)) {
-          toast({ title: 'Already Completed', description: 'You have already submitted this exam and cannot retake it.', variant: 'destructive' });
-          router.replace(`/mock-exam/${eventId}`);
-          return;
-        }
+          if (data.completedEmails?.includes(studentData.email)) {
+            toast({ title: 'Already Completed', description: 'You have already submitted this exam and cannot retake it.', variant: 'destructive' });
+            router.replace(`/mock-exam/${eventId}`);
+            return;
+          }
 
-        const selectedSubjectsStr = sessionStorage.getItem(`mock_exam_${eventId}_subjects`);
-        const allowedSubjectNames: string[] = selectedSubjectsStr ? JSON.parse(selectedSubjectsStr) : [];
-        
-        // Filter the available subjects to only show the ones meant for their category
-        data.subjects = (data.subjects || []).filter(s => allowedSubjectNames.includes(s.name));
+          const selectedSubjectsStr = sessionStorage.getItem(`mock_exam_${eventId}_subjects`);
+          const allowedSubjectNames: string[] = selectedSubjectsStr ? JSON.parse(selectedSubjectsStr) : [];
+          
+          // Filter the available subjects to only show the ones meant for their category
+          data.subjects = (data.subjects || []).filter(s => allowedSubjectNames.includes(s.name));
 
-        setExam(data);
-        if (data.subjects && data.subjects.length > 0) {
-          setActiveSubjectId(data.subjects[0].id);
-        }
+          setExam(data);
+          if (data.subjects && data.subjects.length > 0) {
+            setActiveSubjectId(data.subjects[0].id);
+          }
 
-        // Initialize Timer (Check if they already started previously by saving start time in session)
-        const sessionStartTimeStr = sessionStorage.getItem(`mock_exam_${eventId}_start`);
-        let startTime = Date.now();
-        if (sessionStartTimeStr) {
-           startTime = parseInt(sessionStartTimeStr, 10);
+          // Initialize Timer (Check if they already started previously by saving start time in session)
+          const sessionStartTimeStr = sessionStorage.getItem(`mock_exam_${eventId}_start`);
+          let startTime = Date.now();
+          if (sessionStartTimeStr) {
+             startTime = parseInt(sessionStartTimeStr, 10);
+          } else {
+             sessionStorage.setItem(`mock_exam_${eventId}_start`, startTime.toString());
+          }
+
+          const elapsedSeconds = Math.floor((Date.now() - startTime) / 1000);
+          const totalSeconds = (data.durationMinutes || 60) * 60;
+          const remaining = Math.max(totalSeconds - elapsedSeconds, 0);
+          setTimeLeft(remaining);
         } else {
-           sessionStorage.setItem(`mock_exam_${eventId}_start`, startTime.toString());
+          router.replace(`/mock-exam/${eventId}`);
         }
-
-        const elapsedSeconds = Math.floor((Date.now() - startTime) / 1000);
-        const totalSeconds = (data.durationMinutes || 60) * 60;
-        const remaining = Math.max(totalSeconds - elapsedSeconds, 0);
-        setTimeLeft(remaining);
-
-      } else {
+      } catch (err) {
+        console.error('Error loading mock exam for take page:', err);
         router.replace(`/mock-exam/${eventId}`);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
 
     fetchExam();
-  }, [academy, eventId, router]);
+  }, [academy?.id, eventId, router]);
 
   // Timer Countdown Effect
   useEffect(() => {
@@ -190,7 +197,8 @@ export default function TakeMockExamPage() {
   };
 
   const submitExam = async () => {
-    if (!exam || !student || !academy) return;
+    const targetAcademyId = examAcademyId || exam?.academyId || academy?.id;
+    if (!exam || !student || !targetAcademyId) return;
     setSubmitting(true);
     
     // Calculate Score
@@ -225,11 +233,11 @@ export default function TakeMockExamPage() {
     };
 
     try {
-      // Save to Firestore
-      const docRef = await addDoc(collection(db, 'academies', academy.id, 'mockExams', exam.id, 'submissions'), submissionData);
+      // Save to Firestore under the exam's real academy
+      await addDoc(collection(db, 'academies', targetAcademyId, 'mockExams', exam.id, 'submissions'), submissionData);
       
       // Record that they completed it
-      await updateDoc(doc(db, 'academies', academy.id, 'mockExams', exam.id), {
+      await updateDoc(doc(db, 'academies', targetAcademyId, 'mockExams', exam.id), {
         completedEmails: arrayUnion(student.email)
       });
       
